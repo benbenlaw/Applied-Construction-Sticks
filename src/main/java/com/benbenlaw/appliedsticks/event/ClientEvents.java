@@ -4,7 +4,6 @@ import appeng.api.ids.AEComponents;
 import com.benbenlaw.appliedsticks.AppliedSticks;
 import com.benbenlaw.appliedsticks.client.ClientStickJobHandler;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import mrbysco.constructionstick.basics.StickUtil;
 import mrbysco.constructionstick.client.KeybindHandler;
 import mrbysco.constructionstick.items.stick.ItemStick;
@@ -12,8 +11,7 @@ import mrbysco.constructionstick.stick.StickJob;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.ShapeRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.BlockOutlineRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
@@ -31,6 +29,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.CustomBlockOutlineRenderer;
@@ -81,12 +80,22 @@ class ClientEvents {
         }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onExtractBlockOutlineRenderStateEvent(ExtractBlockOutlineRenderStateEvent event) {
+        // Construction Sticks adds its own (black) preview renderer. For an AE2-linked stick,
+        // drop it so it cannot draw over our blue preview.
+        if (event.getCamera().entity() instanceof Player player) {
+            ItemStack held = StickUtil.holdingStick(player);
+            if (held != null && held.has(AEComponents.WIRELESS_LINK_TARGET)) {
+                event.getCustomRenderers().removeIf(r ->
+                        r.getClass().getName().startsWith("mrbysco.constructionstick."));
+            }
+        }
         event.addCustomRenderer(new PreviewRender(event.getHitResult(), event.getCamera()));
     }
 
     private static StickJob stickJob;
+    private static BlockHitResult lastLinkedTarget;
     public static Set<BlockPos> undoBlocks;
 
     private static class PreviewRender implements CustomBlockOutlineRenderer {
@@ -99,8 +108,8 @@ class ClientEvents {
         }
 
         @Override
-        public boolean render(BlockOutlineRenderState renderState, MultiBufferSource.BufferSource buffer,
-                              PoseStack poseStack, boolean translucentPass, LevelRenderState levelRenderState) {
+        public boolean render(BlockOutlineRenderState renderState, SubmitNodeCollector collector,
+                              PoseStack poseStack, LevelRenderState levelRenderState) {
             Entity entity = camera.entity();
             if (!(entity instanceof Player player)) return false;
             Set<BlockPos> blocks;
@@ -110,9 +119,6 @@ class ClientEvents {
             if (stick == null) return false;
 
             if (!KeybindHandler.KEY_SHOW_PREVIOUS.isDown()) {
-                // Use cached stickJob for previews of the same target pos/dir
-                // Exception: always update if blockCount < 2 to prevent 1-block previews when block updates
-                // from the last placement are lagging
                 if (stickJob == null || !compareRTR(stickJob.blockHitResult, target) || !(stickJob.stick.equals(stick))
                         || stickJob.blockCount() < 2) {
                     stickJob = ItemStick.getStickJob(player, player.level(), target, stick);
@@ -124,13 +130,20 @@ class ClientEvents {
             }
 
             if (stick.has(AEComponents.WIRELESS_LINK_TARGET)) {
-                blocks = ClientStickJobHandler.getPositions();
+                // Server positions belong to the previous target until the next packet arrives
+                if (lastLinkedTarget == null || !compareRTR(lastLinkedTarget, target)) {
+                    ClientStickJobHandler.clear();
+                    lastLinkedTarget = target;
+                }
+                Set<BlockPos> linked = ClientStickJobHandler.getPositions();
+                // Keep the local preview as a fallback so a linked stick is always blue, never black
+                if (linked != null && !linked.isEmpty()) blocks = linked;
+                colorR = 0;
+                colorG = 0;
                 colorB = 1.0F;
             }
 
             if (blocks == null || blocks.isEmpty()) return false;
-
-            VertexConsumer lineBuilder = buffer.getBuffer(RenderTypes.lines());
 
             double d0 = camera.position().x();
             double d1 = camera.position().y();
@@ -138,8 +151,8 @@ class ClientEvents {
 
             for (BlockPos block : blocks) {
                 AABB aabb = new AABB(block).move(-d0, -d1, -d2);
-                ShapeRenderer.renderShape(poseStack, lineBuilder, Shapes.create(aabb), 0, 0, 0,
-                        ARGB.colorFromFloat(0.4F, colorR, colorG, colorB), 2F);
+                collector.submitShapeOutline(poseStack, Shapes.create(aabb), RenderTypes.lines(),
+                        ARGB.colorFromFloat(0.4F, colorR, colorG, colorB), 2F, renderState.isTranslucent());
             }
 
             return true;

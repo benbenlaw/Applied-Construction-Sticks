@@ -3,7 +3,7 @@ plugins {
     id 'eclipse'
     id 'idea'
     id 'maven-publish'
-    id 'net.neoforged.moddev' version '2.0.140'
+    id 'net.neoforged.moddev' version '2.0.151'
     id 'net.darkhax.curseforgegradle' version '1.1.24'
     id "com.modrinth.minotaur" version "2.+"
 }
@@ -13,6 +13,11 @@ group = mod_group_id
 
 repositories {
     mavenLocal()
+
+    maven {
+        name = "Minecraft libraries"
+        url = uri("https://libraries.minecraft.net")
+    }
 
     maven {
         name = "Curse Maven"
@@ -82,7 +87,7 @@ dependencies {
     //AE2
     implementation("curse.maven:applied-energistics-2-223794:${ae2}")
     //Guide ME
-    implementation("curse.maven:guideme-1173950:7929350")
+    implementation("curse.maven:guideme-1173950:10396953")
 }
 
 tasks.withType(ProcessResources).configureEach {
